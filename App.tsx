@@ -12,6 +12,7 @@ export default function App() {
   const [micError, setMicError] = useState("");
   const [message, setMessage] = useState("");
   const [logs, setLogs] = useState<string[]>(["Siap. Tekan Nyalakan Mic untuk tes Open Mic."]);
+  const [filterByChannel, setFilterByChannel] = useState(false);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -145,12 +146,17 @@ export default function App() {
         </View>
         <View style={styles.rowBetween}>
           <Text style={styles.label}>Riwayat</Text>
-          <Pressable onPress={() => setLogs([])}>
-            <Text style={styles.clear}>Hapus Log</Text>
-          </Pressable>
+          <View style={styles.row}>
+            <Pressable onPress={() => setFilterByChannel((v) => !v)}>
+              <Text style={styles.filterText}>{filterByChannel ? `Filter: ${channel}` : "Semua Kanal"}</Text>
+            </Pressable>
+            <Pressable onPress={() => setLogs([])}>
+              <Text style={styles.clear}>Hapus Log</Text>
+            </Pressable>
+          </View>
         </View>
         <ScrollView style={styles.box}>
-          {logs.map((l, i) => (
+          {logs.filter((l) => !filterByChannel || l.includes(channel)).map((l, i) => (
             <Text key={i} style={styles.log}>{l}</Text>
           ))}
         </ScrollView>
@@ -184,6 +190,7 @@ const styles = StyleSheet.create({
   send: { backgroundColor: "#2563eb", borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12 },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   clear: { fontSize: 13, fontWeight: "600", color: "#dc2626" },
+  filterText: { fontSize: 13, fontWeight: "600", color: "#2563eb" },
   box: { flex: 1, backgroundColor: "#fff", borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 10, padding: 10 },
   log: { fontSize: 13, color: "#1f2937", marginBottom: 6 },
 });
