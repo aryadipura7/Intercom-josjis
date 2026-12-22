@@ -94,10 +94,13 @@ export default function App() {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    isStartingMicRef.current = false;
     setMicLevel(0);
   };
 
   const startMic = async () => {
+    if (isStartingMicRef.current || streamRef.current) return;
+    isStartingMicRef.current = true;
     setMicError("");
     if (Platform.OS !== "web" || !navigator.mediaDevices?.getUserMedia) {
       setMicError("Mic aktif di browser web saja.");
@@ -115,6 +118,7 @@ export default function App() {
 
       streamRef.current = stream;
       audioCtxRef.current = ctx;
+      isStartingMicRef.current = false;
 
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
@@ -136,6 +140,7 @@ export default function App() {
       addLog(channelRef.current, `${deviceRef.current} Open Mic aktif`, t);
       broadcastPacket({ type: "presence", sender: deviceRef.current, channel: channelRef.current, status: "LIVE", time: t });
     } catch {
+      isStartingMicRef.current = false;
       setIsMuted(true);
       setMicError("Izin mic ditolak atau browser belum mengizinkan mic.");
       addLog(channelRef.current, "Gagal menyalakan mic (cek izin browser)");
