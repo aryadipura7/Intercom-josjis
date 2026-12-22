@@ -4,24 +4,76 @@ import { StatusBar } from "expo-status-bar";
 
 const CHANNELS = ["Kanal 1", "Kanal 2", "Kanal 3"];
 
+type Packet =
+  | { type: "msg"; sender: string; channel: string; text: string; time: string }
+  | { type: "presence"; sender: string; channel: string; status: "LIVE" | "MUTE"; time: string }
+  | { type: "voice"; sender: string; channel: string; level: number };
+
 export default function App() {
   const [deviceName, setDeviceName] = useState("Unit-01");
   const [channel, setChannel] = useState("Kanal 1");
   const [isMuted, setIsMuted] = useState(true);
   const [micLevel, setMicLevel] = useState(0);
+  const [remoteTalking, setRemoteTalking] = useState("");
   const [micError, setMicError] = useState("");
   const [message, setMessage] = useState("");
-  const [logs, setLogs] = useState<string[]>(["Siap. Tekan Nyalakan Mic untuk tes Open Mic."]);
   const [filterByChannel, setFilterByChannel] = useState(false);
+  const [logs, setLogs] = useState<string[]>(["[Kanal 1] Siap. Tekan Nyalakan Mic untuk Open Mic."]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const bcRef = useRef<BroadcastChannel | null>(null);
+  const lastVoiceSentRef = useRef<number>(0);
+  const clearRemoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const addLog = (t: string) => {
-    const time = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    setLogs((p) => [`[${time}] ${t}`, ...p.slice(0, 29)]);
+  const deviceRef = useRef(deviceName);
+  const channelRef = useRef(channel);
+  useEffect(() => {
+    deviceRef.current = deviceName;
+  }, [deviceName]);
+  useEffect(() => {
+    channelRef.current = channel;
+  }, [channel]);
+
+  const nowTime = () =>
+    new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  const addLog = (ch: string, text: string, time = nowTime()) => {
+    setLogs((p) => [`[${time}] [${ch}] ${text}`, ...p.slice(0, 49)]);
   };
+
+  const broadcastPacket = (pkt: Packet) => {
+    if (Platform.OS === "web" && bcRef.current) {
+      bcRef.current.postMessage(pkt);
+    }
+  };
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
+    const bc = new BroadcastChannel("intercom-josjis-room");
+    bcRef.current = bc;
+
+    bc.onmessage = (ev: MessageEvent<Packet>) => {
+      const pkt = ev.data;
+      if (!pkt || pkt.sender === deviceRef.current) return;
+
+      if (pkt.type === "msg") {
+        addLog(pkt.channel, `${pkt.sender}: ${pkt.text}`, pkt.time);
+      } else if (pkt.type === "presence") {
+        addLog(pkt.channel, `${pkt.sender} ${pkt.status === "LIVE" ? "Open Mic" : "Bisu"}`, pkt.time);
+      } else if (pkt.type === "voice" && pkt.channel === channelRef.current && pkt.level > 12) {
+        setRemoteTalking(`${pkt.sender} lagi bicara (${pkt.level}%)`);
+        if (clearRemoteTimerRef.current) clearTimeout(clearRemoteTimerRef.current);
+        clearRemoteTimerRef.current = setTimeout(() => setRemoteTalking(""), 900);
+      }
+    };
+
+    return () => {
+      bc.close();
+      bcRef.current = null;
+    };
+  }, []);
 
   const stopMic = () => {
     if (rafRef.current !== null && Platform.OS === "web") {
@@ -47,7 +99,8 @@ export default function App() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -61,15 +114,25 @@ export default function App() {
       const tick = () => {
         analyser.getByteFrequencyData(data);
         const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setMicLevel(Math.min(100, Math.round((avg / 140) * 100)));
+        const lvl = Math.max(0, Math.min(100, Math.round((avg / 90) * 100)));
+        setMicLevel(lvl);
+
+        const now = Date.now();
+        if (lvl > 12 && now - lastVoiceSentRef.current > 220) {
+          lastVoiceSentRef.current = now;
+          broadcastPacket({ type: "voice", sender: deviceRef.current, channel: channelRef.current, level: lvl });
+        }
         rafRef.current = requestAnimationFrame(tick);
       };
       tick();
-      addLog(`${deviceName} Open Mic aktif di ${channel}`);
+
+      const t = nowTime();
+      addLog(channelRef.current, `${deviceRef.current} Open Mic aktif`, t);
+      broadcastPacket({ type: "presence", sender: deviceRef.current, channel: channelRef.current, status: "LIVE", time: t });
     } catch {
       setIsMuted(true);
-      setMicError("Izin mic ditolak atau browser belum HTTPS/izinkan mic.");
-      addLog("Gagal menyalakan mic (cek izin browser)");
+      setMicError("Izin mic ditolak atau browser belum mengizinkan mic.");
+      addLog(channelRef.current, "Gagal menyalakan mic (cek izin browser)");
     }
   };
 
@@ -80,41 +143,54 @@ export default function App() {
       stopMic();
     }
     return () => stopMic();
-  }, [isMuted]);
+  }, [isMuted, channel]);
+
+  const toggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    if (next) {
+      const t = nowTime();
+      addLog(channel, `${deviceName} Bisu`, t);
+      broadcastPacket({ type: "presence", sender: deviceName, channel, status: "MUTE", time: t });
+    }
+  };
 
   const sendMsg = () => {
     const c = message.trim();
     if (!c) return;
-    addLog(`${deviceName} -> ${channel}: ${c}`);
+    const t = nowTime();
+    addLog(channel, `${deviceName}: ${c}`, t);
+    broadcastPacket({ type: "msg", sender: deviceName, channel, text: c, time: t });
     setMessage("");
   };
+
+  const visibleLogs = logs.filter((l) => !filterByChannel || l.includes(`[${channel}]`));
 
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="dark" />
       <View style={styles.container}>
         <Text style={styles.title}>Intercom Lokal</Text>
+
         <View style={[styles.banner, isMuted ? styles.muted : styles.live]}>
-          <Text style={styles.bannerTitle}>{isMuted ? "● MUTE" : "● LIVE / OPEN MIC"}</Text>
-          <Text style={styles.bannerSub}>{channel} • Level Mic: {micLevel}%</Text>
+          <Text style={styles.bannerTitle}>{isMuted ? "● BISU" : "● LIVE / OPEN MIC"}</Text>
+          <Text style={styles.bannerSub}>
+            {channel} • Level Mic: {micLevel}%
+          </Text>
           <View style={styles.meterBg}>
             <View style={[styles.meterFill, { width: `${micLevel}%` }]} />
           </View>
+          {remoteTalking ? <Text style={styles.remoteText}>{remoteTalking}</Text> : null}
           {micError ? <Text style={styles.errText}>{micError}</Text> : null}
-          <Pressable
-            style={styles.btn}
-            onPress={() => {
-              const next = !isMuted;
-              setIsMuted(next);
-              if (next) addLog(`${deviceName} Mute`);
-            }}
-          >
+          <Pressable style={styles.btn} onPress={toggleMute}>
             <Text style={styles.btnText}>{isMuted ? "Nyalakan Mic" : "Bisukan (Mute)"}</Text>
           </Pressable>
         </View>
+
         <Text style={styles.label}>Nama Perangkat</Text>
         <TextInput style={styles.input} value={deviceName} onChangeText={setDeviceName} />
-        <Text style={styles.label}>Pilih Kanal</Text>
+
+        <Text style={styles.label}>Pilih Saluran</Text>
         <View style={styles.row}>
           {CHANNELS.map((item) => {
             const active = item === channel;
@@ -124,7 +200,7 @@ export default function App() {
                 style={[styles.chip, active && styles.chipActive]}
                 onPress={() => {
                   setChannel(item);
-                  addLog(`Pindah ke ${item}`);
+                  addLog(item, `Pindah ke ${item}`);
                 }}
               >
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>{item}</Text>
@@ -132,6 +208,7 @@ export default function App() {
             );
           })}
         </View>
+
         <View style={styles.row}>
           <TextInput
             style={[styles.input, styles.flex1]}
@@ -144,6 +221,7 @@ export default function App() {
             <Text style={styles.btnText}>Kirim</Text>
           </Pressable>
         </View>
+
         <View style={styles.rowBetween}>
           <Text style={styles.label}>Riwayat</Text>
           <View style={styles.row}>
@@ -155,9 +233,12 @@ export default function App() {
             </Pressable>
           </View>
         </View>
+
         <ScrollView style={styles.box}>
-          {logs.filter((l) => !filterByChannel || l.includes(channel)).map((l, i) => (
-            <Text key={i} style={styles.log}>{l}</Text>
+          {visibleLogs.map((l, i) => (
+            <Text key={i} style={styles.log}>
+              {l}
+            </Text>
           ))}
         </ScrollView>
       </View>
@@ -176,6 +257,7 @@ const styles = StyleSheet.create({
   bannerSub: { fontSize: 13, color: "#374151" },
   meterBg: { height: 10, backgroundColor: "#e5e7eb", borderRadius: 999, overflow: "hidden" },
   meterFill: { height: "100%", backgroundColor: "#16a34a" },
+  remoteText: { fontSize: 12, color: "#065f46", fontWeight: "700" },
   errText: { fontSize: 12, color: "#991b1b", fontWeight: "600" },
   btn: { alignSelf: "flex-start", backgroundColor: "#111827", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
   btnText: { color: "#fff", fontWeight: "700" },
@@ -189,8 +271,8 @@ const styles = StyleSheet.create({
   chipTextActive: { color: "#fff" },
   send: { backgroundColor: "#2563eb", borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12 },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  clear: { fontSize: 13, fontWeight: "600", color: "#dc2626" },
   filterText: { fontSize: 13, fontWeight: "600", color: "#2563eb" },
+  clear: { fontSize: 13, fontWeight: "600", color: "#dc2626" },
   box: { flex: 1, backgroundColor: "#fff", borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 10, padding: 10 },
   log: { fontSize: 13, color: "#1f2937", marginBottom: 6 },
 });
