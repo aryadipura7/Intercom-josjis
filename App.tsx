@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
+import {
+  BroadcastIntercomTransport,
+  CHANNELS,
+  type Channel,
+  type ConnState,
+  type IntercomTransport,
+  type Packet,
+} from "./src/intercom/transport";
 import { Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-const CHANNELS = ["Kanal 1", "Kanal 2", "Kanal 3"];
 
-type Packet =
-  | { type: "msg"; sender: string; channel: string; text: string; time: string }
-  | { type: "presence"; sender: string; channel: string; status: "LIVE" | "MUTE"; time: string }
-  | { type: "voice"; sender: string; channel: string; level: number };
 
 export default function App() {
   const [deviceName, setDeviceName] = useState("Unit-01");
@@ -23,8 +26,7 @@ export default function App() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
-  const bcRef = useRef<BroadcastChannel | null>(null);
-  const lastVoiceSentRef = useRef<number>(0);
+    const lastVoiceSentRef = useRef<number>(0);
   const clearRemoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isStartingMicRef = useRef(false);
   const isMutedRef = useRef(true);
@@ -48,19 +50,14 @@ export default function App() {
     setLogs((p) => [`[${time}] [${ch}] ${text}`, ...p.slice(0, 49)]);
   };
 
-  const broadcastPacket = (pkt: Packet) => {
-    if (Platform.OS === "web" && bcRef.current) {
-      bcRef.current.postMessage(pkt);
-    }
-  };
+  const transportRef = useRef<IntercomTransport | null>(null);
+  const [connState, setConnState] = useState<ConnState>("disconnected");
 
   useEffect(() => {
-    if (Platform.OS !== "web" || typeof BroadcastChannel === "undefined") return;
-    const bc = new BroadcastChannel("intercom-josjis-room");
-    bcRef.current = bc;
-
-    bc.onmessage = (ev: MessageEvent<Packet>) => {
-      const pkt = ev.data;
+    const transport = new BroadcastIntercomTransport("intercom-josjis-room");
+    transportRef.current = transport;
+    const offState = transport.onConnState(setConnState);
+    const offPacket = transport.onPacket((pkt: Packet) => {
       if (!pkt || pkt.sender === deviceRef.current) return;
 
       if (pkt.type === "msg") {
@@ -72,12 +69,13 @@ export default function App() {
         if (clearRemoteTimerRef.current) clearTimeout(clearRemoteTimerRef.current);
         clearRemoteTimerRef.current = setTimeout(() => setRemoteTalking(""), 900);
       }
-    };
+    });
 
     return () => {
-      if (clearRemoteTimerRef.current) clearTimeout(clearRemoteTimerRef.current);
-      bc.close();
-      bcRef.current = null;
+      offPacket();
+      offState();
+      transport.dispose();
+      transportRef.current = null;
     };
   }, []);
 
@@ -130,7 +128,7 @@ export default function App() {
         const now = Date.now();
         if (lvl > 12 && now - lastVoiceSentRef.current > 220) {
           lastVoiceSentRef.current = now;
-          broadcastPacket({ type: "voice", sender: deviceRef.current, channel: channelRef.current, level: lvl });
+          transportRef.current?.sendVoiceLevel(channelRef.current as Channel, deviceRef.current, lvl);
         }
         rafRef.current = requestAnimationFrame(tick);
       };
@@ -138,7 +136,7 @@ export default function App() {
 
       const t = nowTime();
       addLog(channelRef.current, `${deviceRef.current} Open Mic aktif`, t);
-      broadcastPacket({ type: "presence", sender: deviceRef.current, channel: channelRef.current, status: "LIVE", time: t });
+      transportRef.current?.sendPresence(channelRef.current as Channel, deviceRef.current, "LIVE", t);
     } catch {
       isStartingMicRef.current = false;
       setIsMuted(true);
@@ -162,7 +160,7 @@ export default function App() {
     if (next) {
       const t = nowTime();
       addLog(channel, `${deviceName} Bisu`, t);
-      broadcastPacket({ type: "presence", sender: deviceName, channel, status: "MUTE", time: t });
+      transportRef.current?.sendPresence(channel as Channel, deviceName, "MUTE", t);
     }
   };
 
@@ -171,7 +169,7 @@ export default function App() {
     if (!c) return;
     const t = nowTime();
     addLog(channel, `${deviceName}: ${c}`, t);
-    broadcastPacket({ type: "msg", sender: deviceName, channel, text: c, time: t });
+    transportRef.current?.sendText(channel as Channel, deviceName, c, t);
     setMessage("");
   };
 
