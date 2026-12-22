@@ -26,6 +26,8 @@ export default function App() {
   const bcRef = useRef<BroadcastChannel | null>(null);
   const lastVoiceSentRef = useRef<number>(0);
   const clearRemoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isStartingMicRef = useRef(false);
+  const isMutedRef = useRef(true);
 
   const deviceRef = useRef(deviceName);
   const channelRef = useRef(channel);
@@ -35,6 +37,9 @@ export default function App() {
   useEffect(() => {
     channelRef.current = channel;
   }, [channel]);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
   const nowTime = () =>
     new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -70,6 +75,7 @@ export default function App() {
     };
 
     return () => {
+      if (clearRemoteTimerRef.current) clearTimeout(clearRemoteTimerRef.current);
       bc.close();
       bcRef.current = null;
     };
@@ -143,7 +149,7 @@ export default function App() {
       stopMic();
     }
     return () => stopMic();
-  }, [isMuted, channel]);
+  }, [isMuted]);
 
   const toggleMute = () => {
     const next = !isMuted;
