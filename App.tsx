@@ -61,6 +61,26 @@ export default function App() {
       : new BroadcastIntercomTransport("intercom-josjis-room");
     transportRef.current = transport;
     const offState = transport.onConnState(setConnState);
+    const remoteAudioEls = new Map<string, HTMLAudioElement>();
+    const webrtcTransport =
+      transport instanceof WebRtcIntercomTransport ? transport : null;
+
+    const offAudio = webrtcTransport
+      ? webrtcTransport.onRemoteAudio((peerId, stream) => {
+          if (typeof document === "undefined") return;
+          let el = remoteAudioEls.get(peerId);
+          if (!el) {
+            el = document.createElement("audio");
+            el.autoplay = true;
+            el.setAttribute("playsinline", "true");
+            document.body.appendChild(el);
+            remoteAudioEls.set(peerId, el);
+          }
+          el.srcObject = stream;
+          void el.play().catch(() => {});
+        })
+      : () => {};
+    transport.joinChannel(channelRef.current as Channel, deviceRef.current);
     const offPacket = transport.onPacket((pkt: Packet) => {
       if (!pkt || pkt.sender === deviceRef.current) return;
 
@@ -76,6 +96,12 @@ export default function App() {
     });
 
     return () => {
+      offAudio();
+      remoteAudioEls.forEach((el) => {
+        el.srcObject = null;
+        el.remove();
+      });
+      remoteAudioEls.clear();
       offPacket();
       offState();
       transport.dispose();
