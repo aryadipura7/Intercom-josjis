@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "Intercom-josjis",
+    "slug": "Intercom-josjis",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aryadipura7.intercomjosjis",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Aplikasi membutuhkan mikrofon untuk komunikasi intercom touring.",
+        "NSLocationWhenInUseUsageDescription": "Aplikasi membutuhkan lokasi untuk menampilkan posisi rider di peta.",
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.aryadipura7.intercomjosjis",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "BLUETOOTH",
+        "BLUETOOTH_CONNECT"
+      ]
+    },
+    "plugins": [
+      "expo-dev-client",
+      "expo-location"
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "21998914-ea0c-4a94-9bbb-f4e9b0d4b3ad"
+      }
+    }
+  }
+}
