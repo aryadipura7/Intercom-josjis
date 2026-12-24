@@ -39,6 +39,7 @@ export default function App() {
   }, [deviceName]);
   useEffect(() => {
     channelRef.current = channel;
+    transportRef.current?.joinChannel(channel as Channel, deviceRef.current);
   }, [channel]);
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -116,7 +117,10 @@ export default function App() {
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
-      streamRef.current = null;
+      if (transportRef.current instanceof WebRtcIntercomTransport) {
+      transportRef.current.attachLocalStream(null);
+    }
+    streamRef.current = null;
     }
     if (audioCtxRef.current) {
       audioCtxRef.current.close().catch(() => {});
@@ -145,6 +149,9 @@ export default function App() {
       source.connect(analyser);
 
       streamRef.current = stream;
+      if (transportRef.current instanceof WebRtcIntercomTransport) {
+        transportRef.current.attachLocalStream(stream);
+      }
       audioCtxRef.current = ctx;
       isStartingMicRef.current = false;
 
