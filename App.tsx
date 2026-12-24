@@ -7,6 +7,7 @@ import {
   type IntercomTransport,
   type Packet,
 } from "./src/intercom/transport";
+import { WebRtcIntercomTransport } from "./src/intercom/webrtcTransport";
 import { Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
@@ -54,7 +55,10 @@ export default function App() {
   const [connState, setConnState] = useState<ConnState>("disconnected");
 
   useEffect(() => {
-    const transport = new BroadcastIntercomTransport("intercom-josjis-room");
+    const signalingUrl = process.env.EXPO_PUBLIC_SIGNALING_URL?.trim();
+    const transport = signalingUrl
+      ? new WebRtcIntercomTransport({ signalingUrl })
+      : new BroadcastIntercomTransport("intercom-josjis-room");
     transportRef.current = transport;
     const offState = transport.onConnState(setConnState);
     const offPacket = transport.onPacket((pkt: Packet) => {
