@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Intercom Josjis</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}
+    .wrap{max-width:520px;margin:0 auto;display:grid;gap:12px}
+    .card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:14px;display:grid;gap:10px}
+    .row{display:flex;gap:8px;flex-wrap:wrap}
+    button,input,select{border-radius:8px;border:1px solid #475569;padding:10px 12px;font-size:14px}
+    input,select{background:#0f172a;color:#f8fafc;flex:1}
+    button{background:#2563eb;color:#fff;border:none;font-weight:700;cursor:pointer}
+    button.sec{background:#334155}
+    button.ok{background:#16a34a}
+    button.warn{background:#dc2626}
+    .log{background:#0b1220;border-radius:8px;padding:10px;height:180px;overflow:auto;font-size:13px;display:grid;gap:4px}
+    .small{font-size:12px;color:#94a3b8}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <strong>Intercom Josjis (Auto-Room PeerJS)</strong>
+      <div class="row">
+        <input id="name" value="Unit-01" placeholder="Nama unit" />
+        <select id="ch">
+          <option value="k1">Kanal 1</option>
+          <option value="k2">Kanal 2</option>
+          <option value="k3">Kanal 3</option>
+        </select>
+      </div>
+      <div class="row">
+        <input id="slot" value="A" style="max-width:90px" placeholder="Slot A/B" />
+        <button id="btnJoin" class="ok">Masuk Kanal</button>
+        <button id="btnCall" class="sec">Panggil Lawan</button>
+      </div>
+      <div class="row">
+        <button id="btnMic" class="warn">Mic: OFF</button>
+        <button id="btnAudio" class="sec">Paksa Nyalakan Audio</button>
+      </div>
+      <div id="status" class="small">Status: belum terhubung</div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <input id="msg" placeholder="Kirim pesan..." />
+        <button id="btnSend">Kirim</button>
+      </div>
+      <div id="log" class="log"></div>
+    </div>
+    <audio id="remoteAudio" autoplay playsinline></audio>
+  </div>
+
+<script>
+const PREFIX = "josjis-v1-";
+let peer = null, dataConn = null, callObj = null, localStream = null, micOn = false;
+
+const $ = (id) => document.getElementById(id);
+const log = (t) => {
+  const d = document.createElement("div");
+  d.textContent = `[${new Date().toLocaleTimeString("id-ID")}] ${t}`;
+  $("log").prepend(d);
+};
+const setStatus = (t) => { $("status").textContent = "Status: " + t; };
+
+function roomIds() {
+  const ch = $("ch").value;
+  const slot = ($("slot").value || "A").trim().toUpperCase() === "B" ? "B" : "A";
+  const selfId = `${PREFIX}${ch}-${slot}`;
+  const peerId = `${PREFIX}${ch}-${slot === "A" ? "B" : "A"}`;
+  return { selfId, peerId };
+}
+
+function bindData(conn) {
+  dataConn = conn;
+  conn.on("open", () => log("Data terhubung ke " + conn.peer));
+  conn.on("data", (d) => {
+    if (d?.type === "msg") log(`${d.sender}: ${d.text}`);
+  });
+}
+
+function attachRemoteStream(stream) {
+  const el = $("remoteAudio");
+  el.srcObject = stream;
+  el.play().catch(() => log("Klik 'Paksa Nyalakan Audio' kalau suara ketahan."));
+}
+
+$("btnJoin").onclick = () => {
+  if (peer) peer.destroy();
+  const { selfId, peerId } = roomIds();
+  setStatus("Daftar ID " + selfId + "...");
+  peer = new Peer(selfId);
+
+  peer.on("open", (id) => {
+    setStatus("Online sebagai " + id);
+    log("Online: " + id + " (target: " + peerId + ")");
+    const c = peer.connect(peerId);
+    bindData(c);
+  });
+
+  peer.on("connection", (c) => {
+    bindData(c);
+  });
+
+  peer.on("call", async (incoming) => {
+    callObj = incoming;
+    if (!localStream) {
+      try { localStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {}
+    }
+    incoming.answer(localStream || undefined);
+    incoming.on("stream", attachRemoteStream);
+    log("Menerima panggilan audio dari " + incoming.peer);
+  });
+
+  peer.on("error", (err) => {
+    log("Error: " + err.type);
+    setStatus("Error: " + err.type);
+  });
+};
+
+$("btnCall").onclick = async () => {
+  if (!peer) return log("Klik Masuk Kanal dulu.");
+  const { peerId } = roomIds();
+  if (!localStream) {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micOn = true;
+      $("btnMic").textContent = "Mic: ON";
+      $("btnMic").className = "ok";
+    } catch (e) {
+      return log("Izin mic gagal: " + e.message);
+    }
+  }
+  callObj = peer.call(peerId, localStream);
+  callObj.on("stream", attachRemoteStream);
+  log("Memanggil " + peerId + "...");
+};
+
+$("btnMic").onclick = async () => {
+  if (!micOn) {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micOn = true;
+      $("btnMic").textContent = "Mic: ON";
+      $("btnMic").className = "ok";
+      if (callObj?.peerConnection) {
+        const sender = callObj.peerConnection.getSenders().find(s => s.track?.kind === "audio");
+        if (sender) sender.replaceTrack(localStream.getAudioTracks()[0]);
+      }
+      log("Mic aktif.");
+    } catch (e) {
+      log("Gagal buka mic: " + e.message);
+    }
+  } else {
+    localStream?.getTracks().forEach(t => t.stop());
+    localStream = null;
+    micOn = false;
+    $("btnMic").textContent = "Mic: OFF";
+    $("btnMic").className = "warn";
+    log("Mic dimatikan.");
+  }
+};
+
+$("btnAudio").onclick = () => {
+  $("remoteAudio").play().then(() => log("Audio diputar.")).catch(e => log("Audio gagal: " + e.message));
+};
+
+$("btnSend").onclick = () => {
+  const text = $("msg").value.trim();
+  if (!text) return;
+  const sender = $("name").value.trim() || "Unit";
+  log(`${sender}: ${text}`);
+  if (dataConn?.open) dataConn.send({ type: "msg", sender, text });
+  else log("Belum ada koneksi data ke lawan.");
+  $("msg").value = "";
+};
+</script>
+</body>
+</html>
